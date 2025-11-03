@@ -14,32 +14,7 @@ data "aws_ami" "custom_ami" {
   }
 }
 
-# IAM Role for SSM
-resource "aws_iam_role" "ssm_role" {
-  name = "ssm-role-${var.environment}"
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Action = "sts:AssumeRole"
-      Effect = "Allow"
-      Principal = {
-        Service = "ec2.amazonaws.com"
-      }
-    }]
-  })
-}
 
-# Attach SSM policy to role
-resource "aws_iam_role_policy_attachment" "ssm_attach" {
-  role       = aws_iam_role.ssm_role.name
-  policy_arn = "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore"
-}
-
-# Instance profile
-resource "aws_iam_instance_profile" "ssm_profile" {
-  name = "ssm-instance-profile-${var.environment}"
-  role = aws_iam_role.ssm_role.name
-}
 
 # EC2 Instance
 resource "aws_instance" "app_server" {
@@ -53,7 +28,7 @@ resource "aws_instance" "app_server" {
  
   key_name = "csye6225-dev-key"
   
-  iam_instance_profile = aws_iam_instance_profile.ssm_profile.name
+  iam_instance_profile = aws_iam_instance_profile.ec2_profile.name
   disable_api_termination = false
   
   root_block_device {
@@ -62,22 +37,39 @@ resource "aws_instance" "app_server" {
     delete_on_termination = true
   }
 
-  user_data = <<-EOF
-    #!/bin/bash
-    # Fix the application to listen on all interfaces
-    echo "SERVER_ADDRESS=0.0.0.0" >> /etc/environment
-    sudo systemctl restart springbootjdbc
-    sudo systemctl status springbootjdbc
-  EOF
+ user_data = templatefile("${path.module}/user_data.sh", {
+  db_host = aws_db_instance.csye6225_db.address
+  db_name = "csye6225"
+  db_user = "csye6225"
+  db_pass = var.db_password
+  s3_bucket_name  = aws_s3_bucket.private_bucket.id
+  aws_region      = var.region
+  environment     = var.environment
+})
 
   tags = {
     Name        = "${var.project_name}-app-server-${var.environment}"
     Environment = var.environment
     Project     = var.project_name
     AMI_ID      = var.custom_ami_id != "" ? var.custom_ami_id : data.aws_ami.custom_ami.id
+    CloudWatch  = "Enabled"
   }
 
   lifecycle {
     create_before_destroy = true
+  }
+}
+
+# =========================================
+# CloudWatch Log Group
+# =========================================
+resource "aws_cloudwatch_log_group" "app_logs" {
+  name              = "/aws/ec2/csye6225-webapp"
+  retention_in_days = 7
+
+  tags = {
+    Name        = "CSYE6225-App-Logs"
+    Environment = var.environment
+    Project     = var.project_name
   }
 }
