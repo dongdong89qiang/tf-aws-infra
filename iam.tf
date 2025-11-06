@@ -90,3 +90,29 @@ resource "aws_iam_role_policy_attachment" "cloudwatch_agent_attach" {
   role       = aws_iam_role.ec2_role.name
   policy_arn = "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"
 }
+
+
+# =========================================
+# Allow CloudWatch to Trigger Auto Scaling
+# =========================================
+resource "aws_iam_role_policy" "autoscaling_policy" {
+  name = "autoscaling-trigger-policy"
+  role = aws_iam_role.ec2_role.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "autoscaling:DescribeAutoScalingGroups",
+          "autoscaling:DescribeAutoScalingInstances",
+          "autoscaling:SetDesiredCapacity",
+          "autoscaling:TerminateInstanceInAutoScalingGroup",
+          "autoscaling:ExecutePolicy"
+        ]
+        Resource = "*"
+      }
+    ]
+  })
+}

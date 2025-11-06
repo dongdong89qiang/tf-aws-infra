@@ -1,64 +1,57 @@
 # Data source to find the latest custom AMI
-data "aws_ami" "custom_ami" {
-  most_recent = true
-  owners      = ["self"]
+#data "aws_ami" "custom_ami" {
+#  most_recent = true
+#  owners      = ["self"]
 
-  filter {
-    name   = "name"
-    values = ["csye6225-spring-boot-*"]
-  }
+#  filter {
+#    name   = "name"
+#    values = ["csye6225-spring-boot-*"]
+#  }
 
-  filter {
-    name   = "state"
-    values = ["available"]
-  }
-}
+# filter {
+#    name   = "state"
+#    values = ["available"]
+#  }
+#}
 
 
-
-# EC2 Instance
-resource "aws_instance" "app_server" {
-  ami           = var.custom_ami_id != "" ? var.custom_ami_id : data.aws_ami.custom_ami.id
+# ===============================
+# Launch Template
+# ===============================
+resource "aws_launch_template" "csye6225_lt" {
+  name_prefix   = "csye6225_lt_"
+  image_id      = var.custom_ami_id
   instance_type = var.instance_type
-  
-  subnet_id                   = aws_subnet.public[0].id
-  vpc_security_group_ids      = [aws_security_group.application.id]
-  associate_public_ip_address = true
-  
- 
-  key_name = "csye6225-dev-key"
-  
-  iam_instance_profile = aws_iam_instance_profile.ec2_profile.name
-  disable_api_termination = false
-  
-  root_block_device {
-    volume_size           = 25
-    volume_type           = "gp2"
-    delete_on_termination = true
+  key_name      = var.environment == "demo" ? "csye6225-demo-key" : "csye6225-dev-key"
+
+  iam_instance_profile {
+    name = aws_iam_instance_profile.ec2_profile.name
   }
 
- user_data = templatefile("${path.module}/user_data.sh", {
-  db_host = aws_db_instance.csye6225_db.address
-  db_name = "csye6225"
-  db_user = "csye6225"
-  db_pass = var.db_password
-  s3_bucket_name  = aws_s3_bucket.private_bucket.id
-  aws_region      = var.region
-  environment     = var.environment
-})
-
-  tags = {
-    Name        = "${var.project_name}-app-server-${var.environment}"
-    Environment = var.environment
-    Project     = var.project_name
-    AMI_ID      = var.custom_ami_id != "" ? var.custom_ami_id : data.aws_ami.custom_ami.id
-    CloudWatch  = "Enabled"
+  network_interfaces {
+    associate_public_ip_address = true
+    security_groups             = [aws_security_group.application.id]
   }
 
-  lifecycle {
-    create_before_destroy = true
+  user_data = base64encode(templatefile("${path.module}/user_data.sh", {
+    db_host         = aws_db_instance.csye6225_db.address
+    db_name         = "csye6225"
+    db_user         = "csye6225"
+    db_pass         = var.db_password
+    s3_bucket_name = aws_s3_bucket.private_bucket.id 
+    aws_region = var.region 
+    environment = var.environment
+  }))
+
+  tag_specifications {
+    resource_type = "instance"
+
+    tags = {
+      Name = "csye6225-webapp-instance"
+    }
   }
 }
+
 
 # =========================================
 # CloudWatch Log Group
@@ -72,4 +65,88 @@ resource "aws_cloudwatch_log_group" "app_logs" {
     Environment = var.environment
     Project     = var.project_name
   }
+}
+
+# ===============================
+# Auto Scaling Group
+# ===============================
+resource "aws_autoscaling_group" "csye6225_asg" {
+  name                      = "csye6225_asg"
+  min_size                  = 3
+  max_size                  = 5
+  desired_capacity          = 3
+  default_cooldown          = 60 
+  health_check_type         = "EC2"
+  vpc_zone_identifier       = aws_subnet.public[*].id
+  launch_template {
+    id      = aws_launch_template.csye6225_lt.id
+    version = "$Latest"
+  }
+
+  tag {
+    key                 = "Name"
+    value               = "csye6225-webapp-asg"
+    propagate_at_launch = true
+  }
+
+  target_group_arns = [aws_lb_target_group.webapp_tg.arn]
+}
+
+# ===============================
+# Auto Scaling Policies
+# ===============================
+resource "aws_autoscaling_policy" "scale_up" {
+  name                   = "scale-up"
+  autoscaling_group_name = aws_autoscaling_group.csye6225_asg.name
+  adjustment_type        = "ChangeInCapacity"
+  scaling_adjustment     = 1
+  cooldown               = 60
+  policy_type            = "SimpleScaling"
+}
+
+resource "aws_autoscaling_policy" "scale_down" {
+  name                   = "scale-down"
+  autoscaling_group_name = aws_autoscaling_group.csye6225_asg.name
+  adjustment_type        = "ChangeInCapacity"
+  scaling_adjustment     = -1
+  cooldown               = 60
+  policy_type            = "SimpleScaling"
+}
+
+# =======================================
+# CloudWatch Alarms
+# =======================================
+
+# CPU > 5% => scale up
+resource "aws_cloudwatch_metric_alarm" "cpu_high" {
+  alarm_name          = "${var.project_name}-cpu-high-${var.environment}"
+  comparison_operator = "GreaterThanThreshold"
+  evaluation_periods  = 2
+  metric_name         = "CPUUtilization"
+  namespace           = "AWS/EC2"
+  period              = 60
+  statistic           = "Average"
+  threshold           = 5
+  alarm_description   = "Scale up when CPU > 5% for 2 minutes"
+  dimensions = {
+    AutoScalingGroupName = aws_autoscaling_group.csye6225_asg.name
+  }
+  alarm_actions = [aws_autoscaling_policy.scale_up.arn]
+}
+
+# CPU < 3% => scale down
+resource "aws_cloudwatch_metric_alarm" "cpu_low" {
+  alarm_name          = "${var.project_name}-cpu-low-${var.environment}"
+  comparison_operator = "LessThanThreshold"
+  evaluation_periods  = 2
+  metric_name         = "CPUUtilization"
+  namespace           = "AWS/EC2"
+  period              = 60
+  statistic           = "Average"
+  threshold           = 25
+  alarm_description   = "Scale down when CPU < 3% for 2 minutes"
+  dimensions = {
+    AutoScalingGroupName = aws_autoscaling_group.csye6225_asg.name
+  }
+  alarm_actions = [aws_autoscaling_policy.scale_down.arn]
 }

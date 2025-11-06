@@ -30,15 +30,7 @@ output "private_route_table_id" {
 
 
 
-output "application_url" {
-  value       = "http://${aws_instance.app_server.public_ip}:8080"
-  description = "Application URL"
-}
 
-output "health_check_url" {
-  value       = "http://${aws_instance.app_server.public_ip}:8080/healthz"
-  description = "Health check endpoint URL"
-}
 
 output "s3_bucket_name" {
   description = "Name of the private S3 bucket"
@@ -78,16 +70,7 @@ output "ec2_instance_profile" {
   value       = aws_iam_instance_profile.ec2_profile.name
 }
 
-# --- EC2 Information (Optional) ---
-output "ec2_public_ip" {
-  description = "Public IP address of the EC2 instance"
-  value       = aws_instance.app_server.public_ip
-}
 
-output "ec2_instance_id" {
-  description = "Instance ID of the EC2 server"
-  value       = aws_instance.app_server.id
-}
 
 # --- Security Groups ---
 output "app_security_group_id" {
@@ -113,4 +96,38 @@ output "metrics_namespace" {
 output "statsd_endpoint" {
   description = "StatsD endpoint for application metrics"
   value       = "localhost:8125"
+}
+
+
+output "asg_name" {
+  value = aws_autoscaling_group.csye6225_asg.name
+}
+
+# =========================================
+# Outputs for Load Balancer + Auto Scaling
+# =========================================
+
+output "load_balancer_dns" {
+  description = "DNS name of the Application Load Balancer"
+  value       = aws_lb.webapp_lb.dns_name
+}
+
+output "application_url" {
+  description = "Application URL via Load Balancer"
+  value       = "http://${aws_lb.webapp_lb.dns_name}"
+}
+
+output "health_check_url" {
+  description = "Health check endpoint via Load Balancer"
+  value       = "http://${aws_lb.webapp_lb.dns_name}/healthz"
+}
+
+output "autoscaling_group_name" {
+  description = "Auto Scaling Group name"
+  value       = aws_autoscaling_group.csye6225_asg.name
+}
+
+output "launch_template_name" {
+  description = "Launch Template name"
+  value       = aws_launch_template.csye6225_lt.name
 }

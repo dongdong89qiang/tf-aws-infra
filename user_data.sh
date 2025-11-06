@@ -2,7 +2,8 @@
 
 # Wait for network to be ready
 sleep 10
-set -e
+set -euo pipefail
+trap 'echo "User-data failed at line $LINENO"' ERR
 
 # Log all output
 exec > >(tee -a /var/log/user-data.log)
